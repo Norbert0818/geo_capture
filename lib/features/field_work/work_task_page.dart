@@ -23,6 +23,7 @@ import 'work_review_page.dart';
 import 'work_stamp_service.dart';
 import 'work_storage.dart';
 import 'work_strings.dart';
+import 'work_upload_panel.dart';
 
 class WorkTaskServices {
   const WorkTaskServices({
@@ -32,6 +33,7 @@ class WorkTaskServices {
     this.lookup,
     this.stamp,
     this.scanCode,
+    this.camera = const WorkCameraServices(),
   });
   final Future<PhotoDraft?> Function(BuildContext context, String title)?
   capture;
@@ -40,6 +42,7 @@ class WorkTaskServices {
   final Future<WorkPlace?> Function(WorkPhoto photo)? lookup;
   final Future<WorkPhoto> Function(WorkPhoto photo, Uint8List original)? stamp;
   final Future<String?> Function(BuildContext context)? scanCode;
+  final WorkCameraServices camera;
 }
 
 class WorkTaskPage extends StatefulWidget {
@@ -60,7 +63,8 @@ class WorkTaskPage extends StatefulWidget {
   State<WorkTaskPage> createState() => _WorkTaskPageState();
 }
 
-class _WorkTaskPageState extends State<WorkTaskPage> {
+class _WorkTaskPageState extends State<WorkTaskPage>
+    with WidgetsBindingObserver {
   late final _controller = WorkController(
     draft: widget.draft,
     store: widget.store,
@@ -74,12 +78,14 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
   String? _placeError, _operationError;
   bool _processing = false, _reviewing = false, _generationRejected = false;
   int _step = 0;
+  bool _closing = false;
   List<WorkFlowStep> get _steps => workFlowFor(_controller.draft.document);
   bool get _editable => !_processing && !_reviewing && !_controller.locked;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final draft = widget.draft;
     if (draft.document.inProgress) {
       final first = _steps.indexWhere(
@@ -89,12 +95,26 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
     }
     _controller.addListener(_changed);
     unawaited(_controller.persist());
+    _controller.automaticRetry(true);
     unawaited(_loadPlaces());
   }
 
   void _changed() {
     if (mounted) setState(() {});
+    if (mounted && _controller.uploaded != null && !_closing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _finishUploaded());
+    }
   }
+
+  void _finishUploaded() {
+    if (!mounted || _closing) return;
+    _closing = true;
+    Navigator.pop(context, true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      _controller.foreground(state == AppLifecycleState.resumed);
 
   Future<void> _loadPlaces() async {
     try {
@@ -113,6 +133,7 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
   @override
   void dispose() {
     _controller.removeListener(_changed);
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     _notes.dispose();
     _reason.dispose();
@@ -141,7 +162,10 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
         ),
       );
 
-  Future<RomaniaPlace?> _placeFor(PhotoDraft draft) async {
+  Future<RomaniaPlace?> _placeFor(
+      PhotoDraft draft, {
+        BuildContext? pickerContext,
+      }) async {
     final places = _places!;
     for (final previous in _controller.draft.document.photos.reversed) {
       if (previous.countyCode != null &&
@@ -167,11 +191,11 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
     );
     final lookedUp =
     await (widget.services.lookup ?? WorkPlaceService().lookup)(temporary);
-    if (!mounted) return null;
+    if (!mounted || pickerContext?.mounted == false) return null;
     final matched = lookedUp == null
         ? null
         : places.match(lookedUp.locality, lookedUp.county);
-    return matched ?? await pickRomaniaPlace(context, places);
+    return matched ?? await pickRomaniaPlace(pickerContext ?? context, places);
   }
 
   WorkPhoto _photo(PhotoDraft draft, String role, RomaniaPlace place) =>
@@ -180,7 +204,10 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
         role: role,
         location: draft.location,
         capturedAt: draft.capturedAtUtc,
-        utcOffsetMinutes: DateTime.now().timeZoneOffset.inMinutes,
+        utcOffsetMinutes: draft.capturedAtUtc
+            .toLocal()
+            .timeZoneOffset
+            .inMinutes,
         locality: place.name,
         county: place.county,
         countyCode: place.countyCode,
@@ -205,32 +232,63 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
       _operationError = null;
     });
     try {
+      WorkPhoto? prepared;
+      String? readingId;
+      Future<SerialReading>? pendingReading;
+      final needsSerial =
+          _controller.draft.document.kind != WorkKind.pit &&
+              (isLabel || _identity(isNew)?.resolved != true);
+      void readSerial(PhotoDraft raw) {
+        if (!needsSerial || readingId == raw.id) return;
+        readingId = raw.id;
+        pendingReading = _reader
+            .read(raw.originalBytes)
+            .catchError(
+              (Object _, StackTrace _) => const SerialReading(failed: true),
+        );
+      }
+
+      Future<Uint8List?> prepare(
+          BuildContext reviewContext,
+          PhotoDraft raw,
+          ) async {
+        prepared = null;
+        readSerial(raw);
+        final place = await _placeFor(raw, pickerContext: reviewContext);
+        if (!mounted || !reviewContext.mounted || place == null) return null;
+        final photo = await (widget.services.stamp ?? WorkStampService().stamp)(
+          _photo(raw, role, place),
+          raw.originalBytes,
+        );
+        if (!mounted || !reviewContext.mounted) return null;
+        prepared = photo;
+        return photo.stamped;
+      }
+
       final action = widget.services.capture;
       final draft = action != null
           ? await action(context, role)
           : await Navigator.push<PhotoDraft>(
         context,
         MaterialPageRoute(
-          builder: (_) => WorkCameraPage(title: s.role(role)),
+          builder: (_) => WorkCameraPage(
+            title: s.role(role),
+            preparePhoto: prepare,
+            services: widget.services.camera,
+          ),
         ),
       );
       if (!mounted || draft == null) return;
-      final needsSerial =
-          _controller.draft.document.kind != WorkKind.pit &&
-              (isLabel || _identity(isNew)?.resolved != true);
-      final reading = needsSerial
-          ? _reader
-          .read(draft.originalBytes)
-          .catchError(
-            (Object _, StackTrace _) => const SerialReading(failed: true),
-      )
-          : Future.value(const SerialReading());
-      final place = await _placeFor(draft);
-      if (!mounted || place == null) return;
-      final photo = await (widget.services.stamp ?? WorkStampService().stamp)(
-        _photo(draft, role, place),
-        draft.originalBytes,
-      );
+      readSerial(draft);
+      WorkPhoto? photo = prepared?.id == draft.id ? prepared : null;
+      if (photo == null) {
+        final place = await _placeFor(draft);
+        if (!mounted || place == null) return;
+        photo = await (widget.services.stamp ?? WorkStampService().stamp)(
+          _photo(draft, role, place),
+          draft.originalBytes,
+        );
+      }
       if (!mounted) return;
       var document = _controller.draft.document;
       final photos = document.photos.where((x) => x.id != replaceId).toList()
@@ -241,7 +299,8 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
       if (needsSerial) {
         SerialReading result;
         try {
-          result = await reading;
+          result =
+          await (pendingReading ?? Future.value(const SerialReading()));
         } catch (_) {
           result = const SerialReading(failed: true);
         }
@@ -470,7 +529,7 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
     final saved = await _controller.upload();
     if (!mounted) return;
     if (saved != null) {
-      Navigator.pop(context, true);
+      _finishUploaded();
       return;
     }
     if (_controller.error?.contains('work_qr_generation_disabled') == true) {
@@ -637,6 +696,10 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
     )
         .toList();
     final busy = !_editable || _controller.saving;
+    final showUpload =
+        _controller.draft.pendingChangeId != null ||
+            _controller.busy ||
+            _controller.progress.serverConfirmed;
     return PopScope(
       canPop:
       !_processing &&
@@ -718,12 +781,26 @@ class _WorkTaskPageState extends State<WorkTaskPage> {
                     child: Text(s.text('Retry', 'Reîncearcă')),
                   ),
                 ),
-              if (_operationError != null || _controller.error != null)
+              if (_operationError != null ||
+                  _controller.error != null && !showUpload)
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(12),
                     child: Text(s.error(_operationError ?? _controller.error)),
                   ),
+                ),
+              if (showUpload)
+                WorkUploadPanel(
+                  state: _controller.progress,
+                  photoCount: document.photos.length,
+                  error: _controller.error,
+                  onRetry:
+                  _processing ||
+                      _reviewing ||
+                      _controller.busy ||
+                      _controller.saving
+                      ? null
+                      : () => _save(false),
                 ),
               if (_controller.error?.contains('work_local') == true)
                 TextButton(

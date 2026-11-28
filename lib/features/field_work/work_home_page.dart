@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
 import 'package:uuid/uuid.dart';
@@ -17,6 +19,9 @@ import 'work_repository.dart';
 import 'work_storage.dart';
 import 'work_strings.dart';
 import 'work_file_share.dart';
+import 'work_sync_queue.dart';
+import 'work_upload_panel.dart';
+import 'work_upload_state.dart';
 
 class FieldWorkServices {
   const FieldWorkServices({
@@ -39,9 +44,12 @@ class WorkHomePage extends StatefulWidget {
   State<WorkHomePage> createState() => _WorkHomePageState();
 }
 
-class _WorkHomePageState extends State<WorkHomePage> {
+class _WorkHomePageState extends State<WorkHomePage>
+    with WidgetsBindingObserver {
   late final _store = widget.services.storage.forUser(widget.user.id);
   WorkRepository get _repository => widget.services.repository;
+  late final _sync = WorkSyncQueue(store: _store, repository: _repository);
+  int _syncRevision = 0;
   List<WorkDraft> _drafts = [];
   List<Map<String, dynamic>> _items = [];
   WorkSettings _settings = const WorkSettings(
@@ -60,13 +68,32 @@ class _WorkHomePageState extends State<WorkHomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _sync.addListener(_syncChanged);
     _load();
+    unawaited(_sync.refresh());
   }
 
   @override
   void dispose() {
     _exportCancel?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _sync.removeListener(_syncChanged);
+    _sync.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      _sync.foreground(state == AppLifecycleState.resumed);
+
+  void _syncChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (_syncRevision != _sync.revision) {
+      _syncRevision = _sync.revision;
+      unawaited(_load());
+    }
   }
 
   Future<void> _exportCsv(BuildContext anchor) async {
@@ -174,26 +201,43 @@ class _WorkHomePageState extends State<WorkHomePage> {
   }
 
   Future<void> _edit(WorkDraft draft) async {
-    await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => draft.document.modern
-            ? WorkTaskPage(
-          draft: draft,
-          store: _store,
-          repository: _repository,
-          allowGeneration: _settings.allowQrGeneration,
-          services: widget.services.taskServices,
-        )
-            : WorkEditorPage(
-          draft: draft,
-          store: _store,
-          repository: _repository,
-          allowGeneration: _settings.allowQrGeneration,
+    if (!_sync.reserve(draft.id)) return;
+    try {
+      final current = (await _store.readAll()).where(
+            (value) => value.id == draft.id,
+      );
+      if (!mounted) return;
+      if (current.isNotEmpty) {
+        draft = current.first;
+      } else if (draft.pendingChangeId != null) {
+        await _load();
+        return;
+      }
+      await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => draft.document.modern
+              ? WorkTaskPage(
+            draft: draft,
+            store: _store,
+            repository: _repository,
+            allowGeneration: _settings.allowQrGeneration,
+            services: widget.services.taskServices,
+          )
+              : WorkEditorPage(
+            draft: draft,
+            store: _store,
+            repository: _repository,
+            allowGeneration: _settings.allowQrGeneration,
+          ),
         ),
-      ),
-    );
-    if (mounted) await _load();
+      );
+      if (mounted) await _load();
+    } catch (failure) {
+      if (mounted) setState(() => _error = failure.toString());
+    } finally {
+      _sync.release(draft.id);
+    }
   }
 
   Future<void> _newWork(WorkKind kind) => _edit(
@@ -207,35 +251,40 @@ class _WorkHomePageState extends State<WorkHomePage> {
     ),
   );
   Future<void> _discard(WorkDraft draft) async {
-    final s = WorkStrings.of(context);
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(s.text('Discard local draft?', 'Ștergi ciorna locală?')),
-        content: Text(
-          s.text(
-            'Unuploaded photos in this draft will be removed. Already uploaded revisions remain on the server. If an upload was interrupted, check the server list first.',
-            'Fotografiile neîncărcate din această ciornă vor fi eliminate. Versiunile încărcate rămân pe server. Dacă încărcarea a fost întreruptă, verifică mai întâi lista de pe server.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: Text(s.text('Cancel', 'Anulează')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: Text(s.text('Discard', 'Șterge ciorna')),
-          ),
-        ],
-      ),
-    );
-    if (accepted != true) return;
+    if (!_sync.reserve(draft.id)) return;
     try {
-      await _store.remove(draft);
-      if (mounted) await _load();
-    } catch (failure) {
-      if (mounted) setState(() => _error = failure.toString());
+      final s = WorkStrings.of(context);
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(s.text('Discard local draft?', 'Ștergi ciorna locală?')),
+          content: Text(
+            s.text(
+              'Unuploaded photos in this draft will be removed. Already uploaded revisions remain on the server. If an upload was interrupted, check the server list first.',
+              'Fotografiile neîncărcate din această ciornă vor fi eliminate. Versiunile încărcate rămân pe server. Dacă încărcarea a fost întreruptă, verifică mai întâi lista de pe server.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(s.text('Cancel', 'Anulează')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(s.text('Discard', 'Șterge ciorna')),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true) return;
+      try {
+        await _store.remove(draft);
+        if (mounted) await _load();
+      } catch (failure) {
+        if (mounted) setState(() => _error = failure.toString());
+      }
+    } finally {
+      _sync.release(draft.id);
     }
   }
 
@@ -364,9 +413,7 @@ class _WorkHomePageState extends State<WorkHomePage> {
                 padding: const EdgeInsets.only(bottom: 10),
                 child: FilledButton.tonalIcon(
                   key: ValueKey('newWork:${kind.name}'),
-                  onPressed: _localReady && !_loading
-                      ? () => _newWork(kind)
-                      : null,
+                  onPressed: _localReady ? () => _newWork(kind) : null,
                   icon: Icon(switch (kind) {
                     WorkKind.replacement => Icons.swap_horiz,
                     WorkKind.repair => Icons.build_outlined,
@@ -438,17 +485,40 @@ class _WorkHomePageState extends State<WorkHomePage> {
               ),
               for (final draft in _drafts)
                 Card(
-                  child: ListTile(
-                    title: Text(s.kind(draft.document.kind)),
-                    subtitle: Text(
-                      '${draft.document.kind == WorkKind.pit ? '—' : s.serial(draft.document.oldPole?.serialNumber, draft.document.oldPole?.serialState)}${draft.document.kind == WorkKind.replacement ? ' → ${s.serial(draft.document.newPole?.serialNumber, draft.document.newPole?.serialState)}' : ''}\n${draft.document.photos.length} ${s.text('photos', 'fotografii')}',
-                    ),
-                    isThreeLine: true,
-                    onTap: _localReady ? () => _edit(draft) : null,
-                    trailing: IconButton(
-                      onPressed: () => _discard(draft),
-                      icon: const Icon(Icons.delete_outline),
-                    ),
+                  child: Column(
+                    children: [
+                      ListTile(
+                        title: Text(s.kind(draft.document.kind)),
+                        subtitle: Text(
+                          '${draft.document.kind == WorkKind.pit ? '—' : s.serial(draft.document.oldPole?.serialNumber, draft.document.oldPole?.serialState)}${draft.document.kind == WorkKind.replacement ? ' → ${s.serial(draft.document.newPole?.serialNumber, draft.document.newPole?.serialState)}' : ''}\n${draft.document.photos.length} ${s.text('photos', 'fotografii')}',
+                        ),
+                        isThreeLine: true,
+                        onTap: _localReady && _sync.activeId != draft.id
+                            ? () => _edit(draft)
+                            : null,
+                        trailing: IconButton(
+                          onPressed: _sync.activeId == draft.id
+                              ? null
+                              : () => _discard(draft),
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                      ),
+                      WorkUploadPanel(
+                        state: draft.pendingChangeId == null
+                            ? const WorkUploadState()
+                            : _sync.states[draft.id] ??
+                            const WorkUploadState(
+                              phase: WorkUploadPhase.waiting,
+                            ),
+                        photoCount: draft.document.photos.length,
+                        error: _sync.errors[draft.id],
+                        onRetry:
+                        draft.pendingChangeId != null &&
+                            _sync.activeId != draft.id
+                            ? () => _sync.retryNow(draft.id)
+                            : null,
+                      ),
+                    ],
                   ),
                 ),
             ],

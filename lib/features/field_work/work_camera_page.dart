@@ -15,21 +15,39 @@ import '../capture/capture_error_message.dart';
 import '../capture/photo_capture_service.dart';
 import '../capture/photo_draft.dart';
 import 'work_strings.dart';
+import 'work_capture_preview.dart';
+
+class WorkCameraServices {
+  const WorkCameraServices({this.gps, this.cameras, this.camera});
+  final GpsController Function()? gps;
+  final Future<List<CameraDescription>> Function()? cameras;
+  final CameraController Function(CameraDescription description)? camera;
+}
 
 class WorkCameraPage extends StatefulWidget {
-  const WorkCameraPage({super.key, required this.title});
+  const WorkCameraPage({
+    super.key,
+    required this.title,
+    this.preparePhoto,
+    this.services = const WorkCameraServices(),
+  });
   final String title;
+  final PrepareWorkCapture? preparePhoto;
+  final WorkCameraServices services;
   @override
   State<WorkCameraPage> createState() => _WorkCameraPageState();
 }
 
 class _WorkCameraPageState extends State<WorkCameraPage>
     with WidgetsBindingObserver {
-  final _gps = GpsController(GeolocatorGpsSource());
+  late final _gps =
+      widget.services.gps?.call() ?? GpsController(GeolocatorGpsSource());
   late final _capture = PhotoCaptureService(
     readLocation: () async => _gps.captureLocation(),
   );
   bool _taking = false;
+  bool _openingPhoto = false;
+  PhotoDraft? _reviewPhoto;
 
   CameraController? _camera;
   CameraControlsController? _controls;
@@ -107,7 +125,7 @@ class _WorkCameraPageState extends State<WorkCameraPage>
     String? error;
 
     try {
-      final cameras = await availableCameras();
+      final cameras = await (widget.services.cameras ?? availableCameras)();
 
       if (!mounted || generation != _generation) return;
 
@@ -120,11 +138,13 @@ class _WorkCameraPageState extends State<WorkCameraPage>
         orElse: () => cameras.first,
       );
 
-      candidate = CameraController(
-        description,
-        ResolutionPreset.veryHigh,
-        enableAudio: false,
-      );
+      candidate =
+          widget.services.camera?.call(description) ??
+              CameraController(
+                description,
+                ResolutionPreset.veryHigh,
+                enableAudio: false,
+              );
 
       await candidate.initialize();
       if (!mounted || generation != _generation) return;
@@ -165,6 +185,10 @@ class _WorkCameraPageState extends State<WorkCameraPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_reviewPhoto != null) {
+      _suspended = state != AppLifecycleState.resumed;
+      return;
+    }
     if ((state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) &&
@@ -201,12 +225,22 @@ class _WorkCameraPageState extends State<WorkCameraPage>
           throw const CaptureException('capture_failed');
         }
         if (!_gps.canCapture) throw const CaptureException('gps_not_ready');
-        return (await camera.takePicture()).readAsBytes();
+        final file = await camera.takePicture();
+        if (!mounted || generation != _generation) {
+          throw const CaptureException('capture_failed');
+        }
+        setState(() => _openingPhoto = true);
+        unawaited(camera.pausePreview().catchError((Object _) {}));
+        return file.readAsBytes();
       });
       if (!mounted || generation != _generation) return;
-      await _gps.stop();
-      await _releaseCamera();
-      if (mounted) Navigator.pop(context, photo);
+      setState(() {
+        _reviewPhoto = photo;
+        _openingPhoto = false;
+      });
+      unawaited(_gps.stop());
+      // Releasing hardware must never delay the still-photo screen.
+      _cameraWork = _cameraWork.then((_) => _releaseCamera());
     } on CaptureException catch (failure) {
       if (mounted && generation == _generation) {
         if (failure.code == 'gps_not_ready') {
@@ -220,7 +254,12 @@ class _WorkCameraPageState extends State<WorkCameraPage>
         setState(() => _cameraError = 'capture_failed');
       }
     } finally {
-      if (mounted) setState(() => _taking = false);
+      if (mounted) {
+        setState(() {
+          _taking = false;
+          _openingPhoto = false;
+        });
+      }
     }
   }
 
@@ -236,6 +275,22 @@ class _WorkCameraPageState extends State<WorkCameraPage>
 
   @override
   Widget build(BuildContext context) {
+    final photo = _reviewPhoto;
+    if (photo != null) {
+      return WorkCapturePreview(
+        key: ValueKey(photo.id),
+        photo: photo,
+        prepare: widget.preparePhoto,
+        onUse: () => Navigator.pop(context, photo),
+        onRetake: () {
+          setState(() {
+            _reviewPhoto = null;
+            _suspended = false;
+          });
+          _startCamera();
+        },
+      );
+    }
     final camera = _camera;
     final ready = !_loading && camera?.value.isInitialized == true;
     final controls = _controls;
@@ -247,7 +302,7 @@ class _WorkCameraPageState extends State<WorkCameraPage>
         body: Stack(
           fit: StackFit.expand,
           children: [
-            if (ready && controls != null && camera != null)
+            if (!_openingPhoto && ready && controls != null && camera != null)
               ValueListenableBuilder<CameraValue>(
                 valueListenable: camera,
                 builder: (context, value, _) {
@@ -264,6 +319,20 @@ class _WorkCameraPageState extends State<WorkCameraPage>
                 },
               ),
             const CameraFramingOverlay(framing: CameraFraming()),
+            if (_openingPhoto)
+              Center(
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(
+                      s.text(
+                        'Photo captured. Opening…',
+                        'Fotografie realizată. Se deschide…',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ControlSafeArea(
               child: Column(
                 children: [

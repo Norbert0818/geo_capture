@@ -6,6 +6,14 @@ import 'package:dio/dio.dart';
 import '../../core/api/api_client.dart';
 import 'work_models.dart';
 import 'work_list_filters.dart';
+import 'work_upload_state.dart';
+
+abstract interface class ProgressWorkRepository implements WorkRepository {
+  Future<WorkDetails> saveWithProgress(
+      WorkDraft draft,
+      WorkSendProgress onProgress,
+      );
+}
 
 abstract interface class WorkRepository {
   Future<WorkSettings> settings();
@@ -54,7 +62,8 @@ class HttpWorkRepository
     implements
         FilteredWorkRepository,
         WorkExportRepository,
-        WorkReportRepository {
+        WorkReportRepository,
+        ProgressWorkRepository {
   const HttpWorkRepository(this.api);
   final ApiClient api;
   static const root = '/api/field-work';
@@ -139,7 +148,14 @@ class HttpWorkRepository
     '$root/$workId/photos/$photoId/${original ? 'original' : 'stamped'}',
   );
   @override
-  Future<WorkDetails> save(WorkDraft draft) async {
+  Future<WorkDetails> save(WorkDraft draft) =>
+      saveWithProgress(draft, (_, _) {});
+
+  @override
+  Future<WorkDetails> saveWithProgress(
+      WorkDraft draft,
+      WorkSendProgress onProgress,
+      ) async {
     if (draft.pendingChangeId == null) {
       throw StateError('Persist a change ID before sending.');
     }
@@ -163,7 +179,11 @@ class HttpWorkRepository
       );
     }
     return WorkDetails.fromJson(
-      await api.postMultipart('$root/${draft.id}/revisions', form),
+      await api.postMultipart(
+        '$root/${draft.id}/revisions',
+        form,
+        onSendProgress: onProgress,
+      ),
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
+
 import 'dart:typed_data';
 
 import '../../core/widgets/control_safe_area.dart';
@@ -16,8 +17,10 @@ import 'work_strings.dart';
 import 'work_flow.dart';
 import 'work_review_page.dart';
 
-typedef WorkPhotoCapture =
-Future<PhotoDraft?> Function(BuildContext context, String role);
+typedef WorkPhotoCapture = Future<PhotoDraft?> Function(
+    BuildContext context,
+    String role,
+    );
 
 class WorkEditorPage extends StatefulWidget {
   const WorkEditorPage({
@@ -131,13 +134,20 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
     setState(() => _processing = true);
     try {
       PhotoDraft? raw;
+      WorkPhoto? prepared;
       while (mounted) {
         raw = widget.capturePhoto != null
             ? await widget.capturePhoto!(context, role)
             : await Navigator.push<PhotoDraft>(
           context,
           MaterialPageRoute(
-            builder: (_) => WorkCameraPage(title: s.role(role)),
+            builder: (_) => WorkCameraPage(
+              title: s.role(role),
+              preparePhoto: (reviewContext, photo) async {
+                prepared = await _prepareCapture(photo, role);
+                return prepared?.stamped;
+              },
+            ),
           ),
         );
         if (raw == null || !mounted) return;
@@ -154,35 +164,10 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
         if (!mounted) return;
       }
       if (raw == null || !mounted) return;
-      final photo = WorkPhoto(
-        id: raw.id,
-        role: role,
-        location: raw.location,
-        capturedAt: raw.capturedAtUtc,
-        utcOffsetMinutes: raw.capturedAtUtc.toLocal().timeZoneOffset.inMinutes,
-        locality: '',
-        county: '',
-        placeSource: 'manual',
-        serialVisible: role == 'old',
-        originalMimeType: raw.mimeType,
-      );
-      final place = await _place(photo);
-      if (place == null || !mounted) return;
-      final ready = await (widget.stampPhoto ?? _stamps.stamp)(
-        WorkPhoto(
-          id: photo.id,
-          role: role,
-          location: photo.location,
-          capturedAt: photo.capturedAtUtc,
-          utcOffsetMinutes: photo.utcOffsetMinutes,
-          locality: place.locality,
-          county: place.county,
-          placeSource: place.source,
-          serialVisible: photo.serialVisible,
-          originalMimeType: photo.originalMimeType,
-        ),
-        raw.originalBytes,
-      );
+      final ready = prepared?.id == raw.id
+          ? prepared
+          : await _prepareCapture(raw, role);
+      if (ready == null || !mounted) return;
       final photos = _controller.draft.document.photos.toList();
       final index = replace == null
           ? -1
@@ -197,13 +182,44 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       );
     } catch (failure) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
       }
     } finally {
       if (mounted) setState(() => _processing = false);
     }
+  }
+
+  Future<WorkPhoto?> _prepareCapture(PhotoDraft raw, String role) async {
+    final photo = WorkPhoto(
+      id: raw.id,
+      role: role,
+      location: raw.location,
+      capturedAt: raw.capturedAtUtc,
+      utcOffsetMinutes: raw.capturedAtUtc.toLocal().timeZoneOffset.inMinutes,
+      locality: '',
+      county: '',
+      placeSource: 'manual',
+      serialVisible: role == 'old',
+      originalMimeType: raw.mimeType,
+    );
+    final place = await _place(photo);
+    if (place == null || !mounted) return null;
+    return (widget.stampPhoto ?? _stamps.stamp)(
+      WorkPhoto(
+        id: photo.id,
+        role: role,
+        location: photo.location,
+        capturedAt: photo.capturedAtUtc,
+        utcOffsetMinutes: photo.utcOffsetMinutes,
+        locality: place.locality,
+        county: place.county,
+        placeSource: place.source,
+        serialVisible: photo.serialVisible,
+        originalMimeType: photo.originalMimeType,
+      ),
+      raw.originalBytes,
+    );
   }
 
   Future<void> _correctPlace(WorkPhoto old) async {
@@ -439,9 +455,8 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       if (!found && mounted) Navigator.pop(context);
     } catch (failure) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
       }
     }
   }
