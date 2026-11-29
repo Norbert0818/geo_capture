@@ -1,20 +1,22 @@
 import '../../core/models/photo_location.dart';
 
-// Developer settings: users do not change these on the camera screen.
+// Accuracy is a quality indicator, not a requirement to stand still.
+// Always use a recent measurement, never an older "best" fix from another pole.
 const captureGpsPolicy = GpsQualityPolicy(
   targetAccuracyMeters: 5,
-  requiredGoodFixes: 3,
-  maxFixAgeSeconds: 3,
+  requiredGoodFixes: 1,
+  maxFixAgeSeconds: 10,
   firstFixTimeoutSeconds: 30,
 );
 
 class GpsQualityPolicy {
   const GpsQualityPolicy({
     this.targetAccuracyMeters = 5,
-    this.requiredGoodFixes = 3,
-    this.maxFixAgeSeconds = 3,
+    this.requiredGoodFixes = 1,
+    this.maxFixAgeSeconds = 10,
     this.firstFixTimeoutSeconds = 30,
     this.futureToleranceSeconds = 1,
+    this.requireTargetAccuracy = false,
   }) : assert(
   targetAccuracyMeters > 0 && targetAccuracyMeters < double.infinity,
   ),
@@ -28,6 +30,7 @@ class GpsQualityPolicy {
   final int maxFixAgeSeconds;
   final int firstFixTimeoutSeconds;
   final int futureToleranceSeconds;
+  final bool requireTargetAccuracy;
 
   Duration get maxAge => Duration(seconds: maxFixAgeSeconds);
 
@@ -36,10 +39,16 @@ class GpsQualityPolicy {
           location.measuredAtUtc.difference(now.toUtc()) <=
               Duration(seconds: futureToleranceSeconds);
 
-  bool accepts(PhotoLocation location, DateTime now) =>
+  bool meetsTarget(PhotoLocation location, DateTime now) =>
       isFresh(location, now) &&
           location.accuracyMeters > 0 &&
           location.accuracyMeters <= targetAccuracyMeters;
+
+  bool accepts(PhotoLocation location, DateTime now) =>
+      isFresh(location, now) &&
+          location.accuracyMeters > 0 &&
+          (!requireTargetAccuracy ||
+              location.accuracyMeters <= targetAccuracyMeters);
 }
 
 enum GpsStatus {

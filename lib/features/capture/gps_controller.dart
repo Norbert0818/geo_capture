@@ -121,13 +121,21 @@ class GpsController extends ChangeNotifier {
     final fix = _latest;
     if (fix == null) return GpsStatus.searching;
     if (!policy.isFresh(fix, _clock())) return GpsStatus.stale;
-    if (!policy.accepts(fix, _clock())) return GpsStatus.weak;
+    if (!policy.meetsTarget(fix, _clock())) return GpsStatus.weak;
     return _goodFixes >= policy.requiredGoodFixes
         ? GpsStatus.ready
         : GpsStatus.stabilizing;
   }
 
-  bool get canCapture => status == GpsStatus.ready;
+  bool get canCapture {
+    final fix = _latest;
+    return _running &&
+        _errorCode == null &&
+        fix != null &&
+        policy.accepts(fix, _clock()) &&
+        (!policy.requireTargetAccuracy || _precisePermission != false) &&
+        _goodFixes >= policy.requiredGoodFixes;
+  }
 
   PhotoLocation captureLocation() {
     // Recheck time at the shutter, even between the periodic UI refreshes.
@@ -216,7 +224,8 @@ class GpsController extends ChangeNotifier {
             fix.measuredAtUtc.difference(previous.measuredAtUtc) <= policy.maxAge;
     _latest = fix;
     _errorCode = null;
-    if (_precisePermission != false && policy.accepts(fix, now)) {
+    if ((!policy.requireTargetAccuracy || _precisePermission != false) &&
+        policy.accepts(fix, now)) {
       _goodFixes = continuous ? _goodFixes + 1 : 1;
       if (_goodFixes > policy.requiredGoodFixes) {
         _goodFixes = policy.requiredGoodFixes;

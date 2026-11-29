@@ -24,22 +24,26 @@ class GpsStrings {
   String status(GpsController gps) => switch (gps.status) {
     GpsStatus.stopped => romanian ? 'GPS în pauză' : 'GPS paused',
     GpsStatus.searching =>
-    romanian ? 'Se caută locația…' : 'Acquiring location…',
-    GpsStatus.stabilizing =>
     romanian
-        ? 'Măsurători bune: ${gps.goodFixes}/${gps.policy.requiredGoodFixes}'
-        : 'Good fixes: ${gps.goodFixes}/${gps.policy.requiredGoodFixes}',
+        ? 'Se caută locația… Te poți mișca.'
+        : 'Finding GPS… You can move.',
+    GpsStatus.stabilizing =>
+    romanian ? 'Se actualizează locația…' : 'Updating location…',
     GpsStatus.ready => romanian ? 'GPS pregătit' : 'GPS ready',
     GpsStatus.weak =>
     romanian
-        ? 'Se așteaptă ≤${gpsMeters(gps.policy.targetAccuracyMeters)} m'
-        : 'Waiting for ≤${gpsMeters(gps.policy.targetAccuracyMeters)} m',
+        ? gps.canCapture
+        ? 'Poți fotografia · precizie redusă'
+        : 'Se caută o locație utilizabilă…'
+        : gps.canCapture
+        ? 'Ready to shoot · lower accuracy'
+        : 'Finding a usable location…',
     GpsStatus.stale =>
     romanian
-        ? 'Locație expirată. Măsoară din nou.'
-        : 'Location expired. Measure again.',
+        ? 'Se așteaptă o locație actualizată…'
+        : 'Waiting for an updated location…',
     GpsStatus.approximate =>
-    romanian ? 'Activează locația precisă' : 'Enable precise location',
+    romanian ? 'Locație aproximativă' : 'Approximate location',
     GpsStatus.denied =>
     romanian ? 'Permite accesul la locație' : 'Allow location access',
     GpsStatus.disabled =>
@@ -51,6 +55,25 @@ class GpsStrings {
         ? 'Locație indisponibilă. Reîncearcă.'
         : 'Location unavailable. Try again.',
   };
+
+  String captureHint(GpsController gps) => switch (gps.status) {
+    GpsStatus.denied =>
+    romanian
+        ? 'Permite accesul la locație în setări pentru a salva coordonatele.'
+        : 'Allow location access in settings to record coordinates.',
+    GpsStatus.disabled =>
+    romanian
+        ? 'Activează locația telefonului pentru a salva coordonatele.'
+        : 'Turn on phone location to record coordinates.',
+    GpsStatus.stale =>
+    romanian
+        ? 'Se așteaptă o locație actualizată. Te poți mișca, apoi apasă din nou.'
+        : 'Waiting for an updated location. You can move, then tap again.',
+    _ =>
+    romanian
+        ? 'Se așteaptă prima locație GPS. Te poți mișca; apasă din nou când apare locația.'
+        : 'Waiting for the first GPS location. You can move; tap again when it appears.',
+  };
 }
 
 class GpsStatusPanel extends StatelessWidget {
@@ -60,11 +83,13 @@ class GpsStatusPanel extends StatelessWidget {
     required this.onRefresh,
     required this.onSettings,
     this.enabled = true,
+    this.compact = false,
   });
   final GpsController gps;
   final VoidCallback onRefresh;
   final VoidCallback onSettings;
   final bool enabled;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -77,6 +102,7 @@ class GpsStatusPanel extends StatelessWidget {
           : 'GPS — m';
       final color = switch (gps.status) {
         GpsStatus.ready => Colors.lightGreenAccent,
+        GpsStatus.weak => Colors.amberAccent,
         GpsStatus.denied ||
         GpsStatus.disabled ||
         GpsStatus.approximate ||
@@ -85,7 +111,7 @@ class GpsStatusPanel extends StatelessWidget {
       };
       return SizedBox(
         key: const ValueKey('gpsStatusPanel'),
-        height: 80,
+        height: compact ? 56 : 80,
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: Colors.black.withValues(alpha: .72),
@@ -121,7 +147,7 @@ class GpsStatusPanel extends StatelessWidget {
                         Text(
                           s.status(gps),
                           key: const ValueKey('gpsStatus'),
-                          maxLines: 2,
+                          maxLines: compact ? 1 : 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: Colors.white,

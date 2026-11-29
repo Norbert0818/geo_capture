@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/widgets/control_safe_area.dart';
 import '../../l10n/app_localizations.dart';
 import '../capture/camera_preview_cover.dart';
 import '../capture/camera_controls_controller.dart';
@@ -16,6 +15,7 @@ import '../capture/photo_capture_service.dart';
 import '../capture/photo_draft.dart';
 import 'work_strings.dart';
 import 'work_capture_preview.dart';
+import 'work_camera_controls.dart';
 
 class WorkCameraServices {
   const WorkCameraServices({this.gps, this.cameras, this.camera});
@@ -47,6 +47,7 @@ class _WorkCameraPageState extends State<WorkCameraPage>
   );
   bool _taking = false;
   bool _openingPhoto = false;
+  bool _waitingForGps = false;
   PhotoDraft? _reviewPhoto;
 
   CameraController? _camera;
@@ -78,7 +79,11 @@ class _WorkCameraPageState extends State<WorkCameraPage>
   }
 
   void _gpsChanged() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {
+        if (_gps.canCapture) _waitingForGps = false;
+      });
+    }
   }
 
   Future<void> _openLocationSettings() async {
@@ -211,12 +216,19 @@ class _WorkCameraPageState extends State<WorkCameraPage>
         _loading ||
         _controls?.busy == true ||
         camera == null ||
-        !camera.value.isInitialized ||
-        !_gps.canCapture) {
-      _gps.refresh();
+        !camera.value.isInitialized) {
       return;
     }
-    setState(() => _taking = true);
+    if (!_gps.canCapture) {
+      _gps.refresh();
+      setState(() => _waitingForGps = true);
+      if (!_gps.running) unawaited(_gps.start());
+      return;
+    }
+    setState(() {
+      _taking = true;
+      _waitingForGps = false;
+    });
     try {
       final photo = await _capture.capture(() async {
         if (!mounted ||
@@ -224,7 +236,6 @@ class _WorkCameraPageState extends State<WorkCameraPage>
             !identical(camera, _camera)) {
           throw const CaptureException('capture_failed');
         }
-        if (!_gps.canCapture) throw const CaptureException('gps_not_ready');
         final file = await camera.takePicture();
         if (!mounted || generation != _generation) {
           throw const CaptureException('capture_failed');
@@ -333,100 +344,25 @@ class _WorkCameraPageState extends State<WorkCameraPage>
                   ),
                 ),
               ),
-            ControlSafeArea(
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        onPressed: _taking
-                            ? null
-                            : () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back, color: Colors.white),
-                      ),
-                      Expanded(
-                        child: Text(
-                          widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_loading || _taking || _cameraError != null)
-                    Expanded(
-                      child: Center(
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (_loading || _taking)
-                                const CircularProgressIndicator(
-                                  color: Colors.white,
-                                ),
-                              if (_cameraError != null)
-                                Card(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(12),
-                                    child: Column(
-                                      children: [
-                                        Text(
-                                          captureErrorMessage(
-                                            AppLocalizations.of(context)!,
-                                            _cameraError!,
-                                          ),
-                                        ),
-                                        TextButton(
-                                          onPressed: _taking
-                                              ? null
-                                              : _startCamera,
-                                          child: Text(
-                                            s.text(
-                                              'Retry camera',
-                                              'Reîncearcă camera',
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    const Spacer(),
-                  GpsCameraControls(
-                    gps: _gps,
-                    camera: ready ? controls : null,
-                    enabled: ready && !_taking,
-                    onRefresh: () => unawaited(_gps.start()),
-                    onSettings: () => unawaited(_openLocationSettings()),
-                  ),
-                  const SizedBox(height: 8),
-                  FilledButton.icon(
-                    key: const ValueKey('workShutter'),
-                    onPressed:
-                    ready &&
-                        !_taking &&
-                        controls?.busy != true &&
-                        _gps.canCapture
-                        ? _takePhoto
-                        : null,
-                    icon: const Icon(Icons.camera_alt),
-                    label: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: Text(s.text('Take photo', 'Fotografiază')),
-                    ),
-                  ),
-                ],
+            WorkCameraControls(
+              title: widget.title,
+              gps: _gps,
+              camera: ready ? controls : null,
+              ready: ready,
+              taking: _taking,
+              loading: _loading || (_taking && !_openingPhoto),
+              waitingForGps: _waitingForGps,
+              cameraError: _cameraError == null
+                  ? null
+                  : captureErrorMessage(
+                AppLocalizations.of(context)!,
+                _cameraError!,
               ),
+              onBack: () => Navigator.pop(context),
+              onTake: _takePhoto,
+              onRefreshGps: () => unawaited(_gps.start()),
+              onSettings: () => unawaited(_openLocationSettings()),
+              onRetryCamera: _startCamera,
             ),
           ],
         ),
