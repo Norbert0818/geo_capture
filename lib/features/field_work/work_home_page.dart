@@ -121,8 +121,9 @@ class _WorkHomePageState extends State<WorkHomePage>
       );
     } catch (error) {
       if (mounted && !cancellation.isCancelled) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(s.error(error.toString()))));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(s.error(error.toString()))));
       }
     } finally {
       if (identical(_exportCancel, cancellation)) _exportCancel = null;
@@ -226,6 +227,7 @@ class _WorkHomePageState extends State<WorkHomePage>
             services: widget.services.taskServices,
           )
               : WorkEditorPage(
+            saveGallery: widget.services.taskServices.saveGallery,
             draft: draft,
             store: _store,
             repository: _repository,
@@ -686,8 +688,9 @@ class _WorkDetailsPageState extends State<WorkDetailsPage> {
       );
     } catch (error) {
       if (mounted && !cancellation.isCancelled) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(s.error(error.toString()))));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(s.error(error.toString()))));
       }
     } finally {
       if (identical(_exportCancel, cancellation)) _exportCancel = null;
@@ -752,8 +755,9 @@ class _WorkDetailsPageState extends State<WorkDetailsPage> {
       );
     } catch (failure) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
       }
     }
   }

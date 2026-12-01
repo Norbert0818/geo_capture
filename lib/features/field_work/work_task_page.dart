@@ -33,6 +33,7 @@ class WorkTaskServices {
     this.lookup,
     this.stamp,
     this.scanCode,
+    this.saveGallery,
     this.camera = const WorkCameraServices(),
   });
   final Future<PhotoDraft?> Function(BuildContext context, String title)?
@@ -42,6 +43,7 @@ class WorkTaskServices {
   final Future<WorkPlace?> Function(WorkPhoto photo)? lookup;
   final Future<WorkPhoto> Function(WorkPhoto photo, Uint8List original)? stamp;
   final Future<String?> Function(BuildContext context)? scanCode;
+  final Future<void> Function(WorkPhoto photo)? saveGallery;
   final WorkCameraServices camera;
 }
 
@@ -162,6 +164,55 @@ class _WorkTaskPageState extends State<WorkTaskPage>
         ),
       );
 
+  Future<void> _saveToGallery(WorkPhoto photo) async {
+    final save = widget.services.saveGallery;
+    if (save == null) return;
+    try {
+      await save(photo);
+    } catch (_) {
+      if (mounted) {
+        final s = WorkStrings.of(context);
+        _message(
+          s.text(
+            'Photo saved in the app. Gallery export failed; use Save to gallery to retry.',
+            'Fotografia este salvată în aplicație. Exportul în galerie a eșuat; folosește Salvează în galerie pentru a reîncerca.',
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _saveAllToGallery() async {
+    if (!_editable) return;
+    setState(() => _processing = true);
+    try {
+      for (final photo in _controller.draft.document.photos.where(
+            (p) => p.isLocal,
+      )) {
+        await widget.services.saveGallery!(photo);
+      }
+      if (mounted) {
+        _message(
+          WorkStrings.of(context).text(
+            'Saved to Pictures/GeoCapture.',
+            'Salvat în Pictures/GeoCapture.',
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        _message(
+          WorkStrings.of(context).text(
+            'Gallery export failed. Photos are still saved in the app.',
+            'Exportul în galerie a eșuat. Fotografiile sunt păstrate în aplicație.',
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _processing = false);
+    }
+  }
+
   Future<RomaniaPlace?> _placeFor(
       PhotoDraft draft, {
         BuildContext? pickerContext,
@@ -189,8 +240,14 @@ class _WorkTaskPageState extends State<WorkTaskPage>
       'pit',
       const RomaniaPlace(countyCode: '', county: '', name: ''),
     );
-    final lookedUp =
-    await (widget.services.lookup ?? WorkPlaceService().lookup)(temporary);
+    final lookedUp = widget.services.lookup != null
+        ? await widget.services.lookup!(temporary)
+        : await WorkPlaceService()
+        .lookup(temporary)
+        .timeout(
+      const Duration(milliseconds: 1500),
+      onTimeout: () => null,
+    );
     if (!mounted || pickerContext?.mounted == false) return null;
     final matched = lookedUp == null
         ? null
@@ -295,6 +352,8 @@ class _WorkTaskPageState extends State<WorkTaskPage>
         ..add(photo);
       document = _clearEvidence(document, replaceId).copyWith(photos: photos);
       await _controller.update(document);
+      if (!mounted) return;
+      await _saveToGallery(photo);
       if (!mounted) return;
       if (needsSerial) {
         SerialReading result;
@@ -537,9 +596,9 @@ class _WorkTaskPageState extends State<WorkTaskPage>
     }
   }
 
-  void _message(String value) =>
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(value)));
+  void _message(String value) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(value)));
 
   Future<void> _changePlace(WorkPhoto photo) async {
     if (!_editable || _places == null) return;
@@ -585,6 +644,7 @@ class _WorkTaskPageState extends State<WorkTaskPage>
               .toList(),
         ),
       );
+      await _saveToGallery(stamped);
     } catch (failure) {
       if (mounted) setState(() => _operationError = failure.toString());
     } finally {
@@ -710,6 +770,15 @@ class _WorkTaskPageState extends State<WorkTaskPage>
         appBar: AppBar(
           title: Text(s.kind(document.kind)),
           actions: [
+            if (widget.services.saveGallery != null)
+              IconButton(
+                key: const ValueKey('saveTaskGallery'),
+                tooltip: s.text('Save to gallery', 'Salvează în galerie'),
+                onPressed: busy || !document.photos.any((p) => p.isLocal)
+                    ? null
+                    : _saveAllToGallery,
+                icon: const Icon(Icons.photo_library_outlined),
+              ),
             PopupMenuButton<String>(
               enabled: _editable,
               onSelected: (_) => _changeKind(),
@@ -1063,7 +1132,7 @@ class _WorkTaskPageState extends State<WorkTaskPage>
                   ),
                 OutlinedButton(
                   key: const ValueKey('saveTaskProgress'),
-                  onPressed: busy || document.photos.isEmpty
+                  onPressed: busy || !document.photos.any((p) => p.isLocal)
                       ? null
                       : () => _save(false),
                   child: Text(

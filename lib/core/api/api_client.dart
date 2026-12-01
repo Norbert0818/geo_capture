@@ -288,6 +288,8 @@ class ApiClient {
     return ApiException('service_unavailable', statusCode: status);
   }
 
+  Future<void> clearLocalSession() => transport.clearLocalSession(_dio);
+
   void close() {
     _dio.close(force: true);
   }

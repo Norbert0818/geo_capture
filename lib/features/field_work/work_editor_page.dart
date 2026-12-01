@@ -17,10 +17,8 @@ import 'work_strings.dart';
 import 'work_flow.dart';
 import 'work_review_page.dart';
 
-typedef WorkPhotoCapture = Future<PhotoDraft?> Function(
-    BuildContext context,
-    String role,
-    );
+typedef WorkPhotoCapture =
+Future<PhotoDraft?> Function(BuildContext context, String role);
 
 class WorkEditorPage extends StatefulWidget {
   const WorkEditorPage({
@@ -32,11 +30,13 @@ class WorkEditorPage extends StatefulWidget {
     this.capturePhoto,
     this.lookupPlace,
     this.stampPhoto,
+    this.saveGallery,
   });
   final WorkDraft draft;
   final WorkDraftStore store;
   final WorkRepository repository;
   final bool allowGeneration;
+  final Future<void> Function(WorkPhoto)? saveGallery;
   final WorkPhotoCapture? capturePhoto;
   final Future<WorkPlace?> Function(WorkPhoto)? lookupPlace;
   final Future<WorkPhoto> Function(WorkPhoto, Uint8List)? stampPhoto;
@@ -112,8 +112,13 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
   Future<({String locality, String county, String source})?> _place(
       WorkPhoto photo,
       ) async {
-    final suggestion = await (widget.lookupPlace ?? _placeService.lookup)(
-      photo,
+    final suggestion = widget.lookupPlace != null
+        ? await widget.lookupPlace!(photo)
+        : await _placeService
+        .lookup(photo)
+        .timeout(
+      const Duration(milliseconds: 1500),
+      onTimeout: () => null,
     );
     if (!mounted) return null;
     final result =
@@ -126,6 +131,26 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       ),
     );
     return result;
+  }
+
+  Future<void> _gallery(WorkPhoto photo) async {
+    if (widget.saveGallery == null) return;
+    try {
+      await widget.saveGallery!(photo);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              WorkStrings.of(context).text(
+                'Photo kept in the app. Gallery saving failed.',
+                'Fotografia este păstrată în aplicație. Salvarea în galerie a eșuat.',
+              ),
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _take(String role, {WorkPhoto? replace}) async {
@@ -180,10 +205,12 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       await _controller.update(
         _controller.draft.document.copyWith(photos: photos),
       );
+      await _gallery(ready);
     } catch (failure) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
       }
     } finally {
       if (mounted) setState(() => _processing = false);
@@ -265,6 +292,7 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
               .toList(),
         ),
       );
+      await _gallery(changed);
     } catch (failure) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -455,8 +483,9 @@ class _WorkEditorPageState extends State<WorkEditorPage> {
       if (!found && mounted) Navigator.pop(context);
     } catch (failure) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(s.error(failure.toString()))));
       }
     }
   }

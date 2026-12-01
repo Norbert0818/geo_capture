@@ -5,3 +5,5 @@ Dio createDio(BaseOptions options) {
   return Dio(options)
     ..httpClientAdapter = BrowserHttpClientAdapter(withCredentials: true);
 }
+
+Future<void> clearLocalSession(Dio dio) async {}

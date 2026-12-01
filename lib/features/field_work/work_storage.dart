@@ -19,7 +19,7 @@ class SembastWorkStorage {
     required String server,
     Future<Database> Function()? openDatabase,
   }) : _server = Uri.parse(server).toString().replaceFirst(RegExp(r'/+$'), ''),
-       _open = openDatabase ?? _openWorkDatabase;
+        _open = openDatabase ?? _openWorkDatabase;
   final String _server;
   final Future<Database> Function() _open;
   Future<Database>? _opening;
@@ -129,19 +129,17 @@ class _UserWorkStore implements WorkDraftStore {
       final oldIds = current == null
           ? <String>[]
           : WorkDocument.fromJson(
-              jsonDecode(current['document'] as String) as Map<String, dynamic>,
-            ).photos.map((p) => p.id).toList();
+        jsonDecode(current['document'] as String) as Map<String, dynamic>,
+      ).photos.map((p) => p.id).toList();
       for (final photo in draft.document.photos.where(
-        (photo) => photo.isLocal,
+            (photo) => photo.isLocal,
       )) {
-        if (!oldIds.contains(photo.id)) {
-          await photos.record(photoKey(draft.id, photo.id)).put(transaction, {
-            'scope': scope,
-            'workId': draft.id,
-            'original': Blob(photo.original!),
-            'stamped': Blob(photo.stamped!),
-          });
-        }
+        await photos.record(photoKey(draft.id, photo.id)).put(transaction, {
+          'scope': scope,
+          'workId': draft.id,
+          'original': Blob(photo.original!),
+          'stamped': Blob(photo.stamped!),
+        });
       }
       final ids = draft.document.photos.map((p) => p.id).toSet();
       for (final id in oldIds.where((id) => !ids.contains(id))) {

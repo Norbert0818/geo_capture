@@ -3,10 +3,14 @@ import 'package:flutter/material.dart';
 
 import 'app.dart';
 import 'features/field_work/work_home_page.dart';
+import 'features/field_work/work_task_page.dart';
+import 'features/field_work/work_gallery.dart';
 import 'features/field_work/work_repository.dart';
 import 'features/field_work/work_storage.dart';
 import 'core/api/api_client.dart';
 import 'features/auth/auth_repository.dart';
+import 'features/auth/offline_auth_repository.dart';
+import 'features/auth/offline_session_store.dart';
 import 'features/drafts/sembast_draft_storage.dart';
 import 'features/uploads/upload_repository.dart';
 import 'features/uploads/upload_history_repository.dart';
@@ -31,10 +35,19 @@ void main() {
 
   runApp(
     GeoCaptureApp(
-      authRepository: HttpAuthRepository(api),
+      authRepository: kIsWeb
+          ? HttpAuthRepository(api)
+          : OfflineAuthRepository(
+        HttpAuthRepository(api),
+        DeviceOfflineSessionStore(baseUrl),
+        clearCookies: api.clearLocalSession,
+      ),
       fieldWork: FieldWorkServices(
         repository: HttpWorkRepository(api),
         storage: SembastWorkStorage(server: baseUrl),
+        taskServices: WorkTaskServices(
+          saveGallery: kIsWeb ? null : saveWorkPhotoToGallery,
+        ),
       ),
       uploadRepository: HttpUploadRepository(api),
       historyRepository: HttpUploadHistoryRepository(api),

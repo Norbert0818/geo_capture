@@ -8,6 +8,7 @@ import 'features/auth/account_page.dart';
 import 'features/field_work/work_home_page.dart';
 import 'features/auth/auth_error_message.dart';
 import 'features/auth/auth_repository.dart';
+import 'features/auth/offline_auth_repository.dart';
 import 'features/auth/change_password_page.dart';
 import 'features/auth/login_page.dart';
 import 'features/drafts/draft_snapshot.dart';
@@ -217,6 +218,47 @@ class _GeoCaptureAppState extends State<GeoCaptureApp> {
       locale: _locale,
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
+      builder: (context, child) {
+        final auth = widget.authRepository;
+        final offline =
+            auth is OfflineAuthRepository && auth.offline && _user != null;
+        if (!offline) return child!;
+        final ro = _locale.languageCode == 'ro';
+        return Column(
+          children: [
+            Material(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.cloud_off_outlined),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          ro
+                              ? 'Mod offline: fotografiile se salvează pe telefon.'
+                              : 'Offline: photos are saved on this device.',
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _restoreSession,
+                        child: Text(ro ? 'Reconectare' : 'Reconnect'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Expanded(child: child!),
+          ],
+        );
+      },
       home: Builder(builder: _buildPage),
     );
   }
