@@ -8,6 +8,7 @@ import 'work_file_share.dart';
 import 'work_list_filters.dart';
 import 'work_models.dart';
 import 'work_repository.dart';
+import 'work_excel_button.dart';
 import 'work_strings.dart';
 
 String workStatusLabel(WorkStrings s, String? value) => switch (value) {
@@ -341,11 +342,26 @@ class _WorkReportsPageState extends State<WorkReportsPage> {
                         ? null
                         : () => _exportCsv(anchor),
                     icon: const Icon(Icons.download),
-                    label: Text(
-                      s.text('Export this report', 'Exportă acest raport'),
-                    ),
+                    label: Text(s.text('Export CSV', 'Exportă CSV')),
                   ),
                 ),
+                if (widget.repository is WorkExcelRepository)
+                  WorkExcelButton(
+                    key: const ValueKey('exportReportExcel'),
+                    enabled: !_loading,
+                    kind: _filters.kind!.name,
+                    shareFile: widget.shareFile,
+                    export: (token) =>
+                        (widget.repository as WorkExcelRepository)
+                            .exportReportExcel(
+                          filters: _filters,
+                          romanian:
+                          Localizations.localeOf(context)
+                              .languageCode ==
+                              'ro',
+                          cancelToken: token,
+                        ),
+                  ),
               ],
             ),
             SizedBox(

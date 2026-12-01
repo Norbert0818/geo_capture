@@ -58,15 +58,65 @@ abstract interface class WorkReportRepository {
   });
 }
 
+const workExcelMimeType =
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+abstract interface class WorkExcelRepository {
+  Future<Uint8List> exportExcel({
+    bool all = false,
+    WorkListFilters filters = const WorkListFilters(),
+    bool romanian = false,
+    CancelToken? cancelToken,
+  });
+  Future<Uint8List> exportReportExcel({
+    required WorkListFilters filters,
+    required bool romanian,
+    CancelToken? cancelToken,
+  });
+}
+
 class HttpWorkRepository
     implements
         FilteredWorkRepository,
         WorkExportRepository,
         WorkReportRepository,
-        ProgressWorkRepository {
+        ProgressWorkRepository,
+        WorkExcelRepository {
   const HttpWorkRepository(this.api);
   final ApiClient api;
   static const root = '/api/field-work';
+  @override
+  Future<Uint8List> exportExcel({
+    bool all = false,
+    WorkListFilters filters = const WorkListFilters(),
+    bool romanian = false,
+    CancelToken? cancelToken,
+  }) => api.getFile(
+    '$root/export.xlsx',
+    mimeType: workExcelMimeType,
+    cancelToken: cancelToken,
+    queryParameters: {
+      'all': all,
+      ...filters.toQueryParameters(),
+      'lang': romanian ? 'ro' : 'en',
+    },
+  );
+
+  @override
+  Future<Uint8List> exportReportExcel({
+    required WorkListFilters filters,
+    required bool romanian,
+    CancelToken? cancelToken,
+  }) => api.getFile(
+    '$root/reports.xlsx',
+    mimeType: workExcelMimeType,
+    cancelToken: cancelToken,
+    queryParameters: {
+      'all': true,
+      ...filters.toQueryParameters(),
+      'lang': romanian ? 'ro' : 'en',
+    },
+  );
   @override
   Future<WorkSettings> settings() async =>
       WorkSettings.fromJson(await api.get('$root/settings'));

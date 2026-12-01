@@ -65,6 +65,12 @@ class WorkStrings {
         'Confirmă seria folosind o fotografie a stâlpului corect.',
       );
     }
+    if (code.contains('work_export_busy')) {
+      return text(
+        'Another Excel export is running. Try again in a moment.',
+        'Se generează un alt export Excel. Reîncearcă în câteva momente.',
+      );
+    }
     if (code.contains('work_export_too_many')) {
       return text(
         'The export is limited to 1,000 work records. Narrow the search filters and retry.',

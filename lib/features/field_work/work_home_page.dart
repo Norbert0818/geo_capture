@@ -22,6 +22,7 @@ import 'work_file_share.dart';
 import 'work_sync_queue.dart';
 import 'work_upload_panel.dart';
 import 'work_upload_state.dart';
+import 'work_excel_button.dart';
 
 class FieldWorkServices {
   const FieldWorkServices({
@@ -540,6 +541,20 @@ class _WorkHomePageState extends State<WorkHomePage>
                 key: const ValueKey('workResultCount'),
               ),
             ),
+            if (_repository is WorkExcelRepository)
+              WorkExcelButton(
+                key: const ValueKey('exportWorkExcel'),
+                enabled: !_loading,
+                shareFile: widget.services.shareFile,
+                export: (token) =>
+                    (_repository as WorkExcelRepository).exportExcel(
+                      all: _all,
+                      filters: _filters,
+                      romanian:
+                      Localizations.localeOf(context).languageCode == 'ro',
+                      cancelToken: token,
+                    ),
+              ),
             if (_repository is WorkExportRepository)
               Align(
                 alignment: Alignment.centerLeft,
